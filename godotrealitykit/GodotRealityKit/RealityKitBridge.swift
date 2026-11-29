@@ -900,6 +900,29 @@ struct GodotViewControllerRepresentable : UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: GodotViewController, context: Context) {}
 }
 
+private struct BridgeVolumetricContentView: View {
+    @Environment(\.physicalMetrics) private var physicalMetrics
+    let root: RealityKit.Entity
+    let delegate: GDRKBridgeDelegate?
+    let defaultSize: Size3D
+    let resizable: Bool
+
+    var body: some View {
+        // SharedVolumetricRealityView is a flexible GeometryReader3D, so
+        // .windowResizability(.contentSize) alone still reports unbounded max
+        // size. Pin the view to defaultSize when the volume is not resizable.
+        let fixedWidth: CGFloat? = resizable ? nil : CGFloat(physicalMetrics.convert(defaultSize.width, from: .meters))
+        let fixedHeight: CGFloat? = resizable ? nil : CGFloat(physicalMetrics.convert(defaultSize.height, from: .meters))
+        let fixedDepth: CGFloat? = resizable ? nil : CGFloat(physicalMetrics.convert(defaultSize.depth, from: .meters))
+        SharedVolumetricRealityView(root: root, delegate: delegate)
+            .overlay {
+                GodotViewControllerRepresentable()
+            }
+            .frame(width: fixedWidth, height: fixedHeight)
+            .frame(depth: fixedDepth)
+    }
+}
+
 class BridgeScene: NSObject, @MainActor UIHostingSceneDelegate {
     // The system default volume size (1280pt per side, ~0.94m), used when
     // reality_kit/volume_default_size is unset.
@@ -917,8 +940,12 @@ class BridgeScene: NSObject, @MainActor UIHostingSceneDelegate {
                       depth: Double(settings.volumeDefaultDepth))
     }
 
+    @MainActor static var volumeResizable: Bool {
+        Bridge.delegate?.getExtensionSettings().volumeResizable ?? true
+    }
+
     @MainActor static var volumeResizability: WindowResizability {
-        (Bridge.delegate?.getExtensionSettings().volumeResizable ?? true) ? .contentMinSize : .automatic
+        volumeResizable ? .contentMinSize : .contentSize
     }
 
     @MainActor static var volumePlacementPosition: WindowPlacement.Position? {
@@ -938,8 +965,12 @@ class BridgeScene: NSObject, @MainActor UIHostingSceneDelegate {
 
     static var rootScene: some SwiftUI.Scene {
         WindowGroup(id: ScenePresentationStyle.sharedVolumetric.rawValue) {
-            SharedVolumetricRealityView(root: Bridge.root.value, delegate: Bridge.delegate)
-            .overlay{GodotViewControllerRepresentable()}
+            BridgeVolumetricContentView(
+                root: Bridge.root.value,
+                delegate: Bridge.delegate,
+                defaultSize: volumeDefaultSize,
+                resizable: volumeResizable
+            )
         }
         .windowStyle(.volumetric)
         .defaultSize(volumeDefaultSize, in: .meters)
