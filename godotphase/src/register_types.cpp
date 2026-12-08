@@ -37,6 +37,7 @@ void uninitialize_example_module(godot::ModuleInitializationLevel p_level) {
         return;
     }
 
+    PHASEAudioListener3D::clear_active_listeners();
     [PHASEEngineWrapper releaseSharedInstance];
 }
 

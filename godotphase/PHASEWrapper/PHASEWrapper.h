@@ -129,6 +129,12 @@ enum CalibrationMode
 */
 + (id)sharedInstance;
 
+/*! @method existingSharedInstance
+    @abstract Returns the shared instance if already created, without lazily creating one.
+    @return shared instance or nil
+*/
++ (nullable instancetype)existingSharedInstance;
+
 /*! @method releaseSharedInstance
     @abstract Stops the shared instance's engine, removes its listener and notification observers, and drops it,
               so the next sharedInstance access creates a fresh engine. Called when the extension is
@@ -151,6 +157,12 @@ enum CalibrationMode
     @return true on success, false otherwise
 */
 - (BOOL)isInitialized;
+
+/*! @method hasListener
+    @abstract Returns whether a PHASEListener is currently attached to the scene
+    @return true if a listener exists, false otherwise
+*/
+- (BOOL)hasListener;
 
 #if TARGET_OS_VISION
 /*! @method setWorldTransform

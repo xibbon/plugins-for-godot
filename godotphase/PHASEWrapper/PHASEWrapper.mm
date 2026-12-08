@@ -69,6 +69,12 @@ static std::mutex sSharedWrapperMutex;
     return sSharedWrapper;
 }
 
++ (nullable instancetype)existingSharedInstance
+{
+    std::lock_guard<std::mutex> lock(sSharedWrapperMutex);
+    return sSharedWrapper;
+}
+
 + (void)releaseSharedInstance
 {
     PHASEEngineWrapper* wrapper = nil;
@@ -127,7 +133,12 @@ static BOOL sUseClientRenderingMode = NO;
 
 - (BOOL)isInitialized
 {
-    return (nil != mEngine && nil != mListener && mEngine.renderingState == PHASERenderingStateStarted);
+    return (nil != mEngine && mEngine.renderingState == PHASERenderingStateStarted);
+}
+
+- (BOOL)hasListener
+{
+    return (nil != mListener);
 }
 
 #if !TARGET_OS_OSX
@@ -300,7 +311,7 @@ static void RunOnMainThread(dispatch_block_t block)
     
     // For fully immersive scenes on visionOS the system automatically virtualizes the output from the window anchor so disable that behavior here.
 #if TARGET_OS_VISION
-    if (!sUseClientRenderingMode)
+    if (!sUseClientRenderingMode && sessionInstance.intendedSpatialExperience != AVAudioSessionSpatialExperienceBypassed)
     {
         NSError *spatialErr = nil;
         if (![sessionInstance setIntendedSpatialExperience:AVAudioSessionSpatialExperienceBypassed options:nil error:&spatialErr])
@@ -446,8 +457,21 @@ static void RunOnMainThread(dispatch_block_t block)
     if (!result)
     {
         NSLog(@"Phase Wrapper: Failed to add listener to the scene %@.", errorRef);
+        mListener = nil;
         return NO;
     }
+
+#if TARGET_OS_VISION
+    if (!sUseClientRenderingMode)
+    {
+        if (@available(visionOS 26.0, *))
+        {
+            // In local rendering mode on visionOS, PHASEAudioListener3D follows XRCamera3D's
+            // ARKit head pose; keep automatic head tracking off to avoid double-rotating.
+            mListener.automaticHeadTrackingFlags = 0;
+        }
+    }
+#endif
 
     NSLog(@"Phase Wrapper: Listener created successfully.");
     return YES;
@@ -511,8 +535,18 @@ static void RunOnMainThread(dispatch_block_t block)
         NSLog(@"Phase Wrapper: Listener does not exist.");
         return false;
     }
-    
-#if !TARGET_OS_VISION
+
+#if TARGET_OS_VISION
+    if (!sUseClientRenderingMode)
+    {
+        if (@available(visionOS 26.0, *))
+        {
+            // Ignore head_tracking in local mode on visionOS because XRCamera3D already provides head rotation.
+            mListener.automaticHeadTrackingFlags = 0;
+        }
+    }
+    return false;
+#else
     if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, *)) {
         if (headTrackingEnabled)
         {
@@ -522,13 +556,13 @@ static void RunOnMainThread(dispatch_block_t block)
         {
             mListener.automaticHeadTrackingFlags = 0;
         }
-        
+
         return true;
     }
-#endif
-    
+
     NSLog(@"Phase Wrapper: Listener head-tracking is only available as of MacOS 15.0, iOS 18.0, tvOS 18.0");
     return false;
+#endif
 }
 
 - (BOOL)destroyListener
@@ -1683,12 +1717,22 @@ static void RunOnMainThread(dispatch_block_t block)
         PHASEMixerDefinition* mixer = [mSoundEventMixerDefinitions objectForKey:[NSNumber numberWithLongLong:mixerIds[i]]];
         if ([mixer isKindOfClass:[PHASESpatialMixerDefinition class]])
         {
+            if (mListener == nil && ![self createListener])
+            {
+                NSLog(@"Phase Wrapper: Cannot play spatial sound event without a PHASE listener.");
+                return PHASEInvalidInstanceHandle;
+            }
             [outMixerParameters addSpatialMixerParametersWithIdentifier:mixer.identifier
                                                                  source:[mSources objectForKey:[NSNumber numberWithLongLong:sourceId]]
                                                                listener:mListener];
         }
         else if ([mixer isKindOfClass:[PHASEAmbientMixerDefinition class]])
         {
+            if (mListener == nil && ![self createListener])
+            {
+                NSLog(@"Phase Wrapper: Cannot play ambient sound event without a PHASE listener.");
+                return PHASEInvalidInstanceHandle;
+            }
             [outMixerParameters addAmbientMixerParametersWithIdentifier:mixer.identifier listener:mListener];
         }
     }
